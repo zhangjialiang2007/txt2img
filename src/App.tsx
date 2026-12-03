@@ -1,121 +1,62 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+/**
+ * 文生图页面：参数表单 + 实时进度 + 结果展示 + 会话内历史。
+ */
 import './App.css'
+import { GenerationForm } from './components/GenerationForm'
+import { HistoryList } from './components/HistoryList'
+import { ProgressPanel } from './components/ProgressPanel'
+import { ResultPanel } from './components/ResultPanel'
+import { StatusBanner } from './components/StatusBanner'
+import { useGeneration } from './hooks/useGeneration'
+import type { ModelDefaults } from './shared/types'
+
+const FALLBACK_DEFAULTS: ModelDefaults = { width: 512, height: 512, steps: 4, guidance: 1 }
 
 function App() {
-  const [count, setCount] = useState(0)
+  const { model, modelLoading, state, history, activeId, submit, select, regenerate } = useGeneration()
+  const defaults = model?.defaults ?? FALLBACK_DEFAULTS
+  const busy = state.phase === 'queued' || state.phase === 'running'
+  const errorText = state.error && !state.error.fields ? `${state.error.code}：${state.error.message}` : undefined
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
+    <div className="app">
+      <header className="app__header">
         <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
+          <h1>本地文生图</h1>
+          <p className="muted">ONNX Runtime · CPU 推理 · 全部在你自己的机器上完成</p>
         </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+      </header>
 
-      <div className="ticks"></div>
+      <StatusBanner model={model} loading={modelLoading} />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+      <main className="app__main">
+        <section className="panel">
+          <h2>参数</h2>
+          <GenerationForm
+            key={model?.id ?? 'pending'}
+            defaults={defaults}
+            disabled={!model?.ready}
+            submitting={state.submitting}
+            busy={busy}
+            fieldErrors={state.error?.fields}
+            onSubmit={submit}
+          />
+        </section>
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+        <section className="panel">
+          <h2>进度与结果</h2>
+          <ProgressPanel state={state} />
+          {errorText && <div className="banner banner--error">{errorText}</div>}
+          {state.task?.result ? (
+            <ResultPanel result={state.task.result} busy={busy} onRegenerate={regenerate} />
+          ) : (
+            <p className="muted">提交后在此查看进度与结果。</p>
+          )}
+        </section>
+      </main>
+
+      <HistoryList items={history} activeId={activeId} onSelect={select} />
+    </div>
   )
 }
 

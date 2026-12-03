@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# 测试与生成产物
+coverage
+outputs/
+models/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

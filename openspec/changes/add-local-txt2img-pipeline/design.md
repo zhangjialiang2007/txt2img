@@ -63,6 +63,7 @@
 ### 4. 分词器：自实现 CLIP BPE
 
 - 读取 `vocab.json` + `merges.txt`，实现 GPT-2 风格 byte-level BPE（`bytes_to_unicode`、预分词正则、最长匹配 merge），输出固定 77 长度、以 BOS/EOS 包裹、不足补 pad 的 token id 序列。
+- 关键细节：CLIP 原实现会把词尾标记 `</w>` 贴到最后一个字符上再合并（`a` → `a</w>` → id 320），漏掉这一步会得到完全不同的 token id，因此用真实词表的金标准向量锁定该行为。
 - 备选方案：`@huggingface/transformers` 的 `AutoTokenizer` 仅做分词。否决原因：为一个分词器引入数十 MB 依赖与其自带 onnxruntime 副本，且默认尝试联网拉取；自实现约 150 行且可用金标准向量（如 `a photo of a cat` 的已知 id 序列）做单测锁定正确性。
 - 中文提示词按 UTF-8 字节走 BPE，词表命中率低，这是模型限制而非分词实现问题，结果中如实标记。
 
@@ -70,6 +71,7 @@
 
 - 自行实现 `EulerAncestralDiscreteScheduler`：scaled-linear beta（0.00085 ~ 0.012），1000 训练步，`timestep_spacing='leading'`，sigma 序列由 `sqrt((1-ᾱ)/ᾱ)` 推导；每步 `x = x + (sigma_next - sigma) * eps + sigma_up * noise`。
 - 每步向 UNet 输入 `sample=[1,4,h/8,w/8]`、`timestep=[1]`、`encoder_hidden_states=[1,77,1024]`；CFG>1 时把正负条件拼成 batch=2 一次前向再拆分做引导，比两次前向更省调度开销。
+  - 实现调整：SD-Turbo 的常见 ONNX 导出把 batch 固定为 1，拼 batch=2 需要动态轴支持，因此落地为负向、正向各前向一次再 `applyCfg`；CPU 上前向次数翻倍，但换来了对导出格式的兼容。`denoise.test.ts` 按"4 步 CFG=1 → 4 次、CFG=7 → 8 次"锁定该行为。
 - 备选方案：DPM-Solver++ / 多阶采样器。否决原因：少步数场景（1~4 步）一阶欧拉已足够，多阶实现与调参成本不划算。
 - 备选方案：调用 `diffusers` 的 ONNX pipeline（Python）。否决原因：用户已选择纯 TS 落地。
 
@@ -96,11 +98,13 @@
 - 单页 + 一个 `useGeneration` hook 管理提交、SSE 订阅、状态机与历史列表；不做全局状态库。
 - 参数控件与后端共用 `src/shared/types.ts` 中的 `GenerateParams` 与校验常量（宽高步长为 64、范围 256~1024、步数 1~50、CFG 0~20），避免前后端阈值漂移。
 - 失败态、模型不可用态均为显式分支，不吞错。
+- 视图拆成 `GenerationForm` / `StatusBanner` / `ProgressPanel` / `ResultPanel` / `HistoryList` 五个无状态组件，`App` 只做组合与数据传递，便于用 Testing Library 单独断言。
 
 ### 10. 工程配置
 
-- 新增 `tsconfig.server.json`（`module: nodenext`、`noEmit: true`、包含 `server/**` 与 `src/shared/**`），`tsconfig.json` 的 references 加入它，使 `npm run build` 的 `tsc -b` 同时覆盖前后端类型检查。
+- 新增 `tsconfig.server.json`（`module: esnext` + `moduleResolution: bundler`、`noEmit: true`、包含 `server/**` 与 `src/shared/**`），`tsconfig.json` 的 references 加入它，使 `tsc -b` 同时覆盖前后端类型检查。运行侧由 `tsx` / `vitest` 转译，因此不采用 `nodenext`（避免源码里被迫写 `.js` 后缀）。
 - 后端用 `tsx` 运行（Node 24 原生 TS 也可，但 `tsx watch` 的体验更稳），生产构建仅保证前端静态产物 + `tsx server/index.ts` 启动。
+- 测试环境：`vitest.config.ts` 默认 `node`，组件测试在文件首行用 `// @vitest-environment jsdom` 切到 jsdom（不引入 `environmentMatchGlobs`，该选项在新版 Vitest 中已移除），并加载 `@vitejs/plugin-react` 以支持 JSX 自动运行时；覆盖率统计同时包含 `server/**` 与 `src/**`，但 `src/api.ts` 在集成测试中被整体 mock，覆盖率按 0 计。
 
 ## Risks / Trade-offs
 

@@ -1,0 +1,39 @@
+{
+  "id": "sd-turbo",
+  "displayName": "SD-Turbo (ONNX fp32, CPU)",
+  "files": {
+    "textEncoder": "text_encoder/model.onnx",
+    "unet": "unet/model.onnx",
+    "vaeDecoder": "vae_decoder/model.onnx",
+    "vocab": "tokenizer/vocab.json",
+    "merges": "tokenizer/merges.txt"
+  },
+  "textEncoder": {
+    "inputIds": "input_ids",
+    "attentionMask": "attention_mask",
+    "output": "last_hidden_state",
+    "hiddenSize": 1024,
+    "maxLength": 77
+  },
+  "unet": {
+    "sample": "sample",
+    "timestep": "timestep",
+    "encoderHiddenStates": "encoder_hidden_states",
+    "output": "out_sample"
+  },
+  "vae": {
+    "latent": "latent_sample",
+    "output": "sample"
+  },
+  "latent": {
+    "channels": 4,
+    "scale": 0.18215,
+    "downsample": 8
+  },
+  "defaults": {
+    "width": 512,
+    "height": 512,
+    "steps": 4,
+    "guidance": 1
+  }
+}
