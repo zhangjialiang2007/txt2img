@@ -62,7 +62,26 @@ describe('denoise', () => {
     expect(Array.from(first)).toEqual(Array.from(second))
   })
 
-  it('不同种子会得到不同潜变量', async () => {
+  it('ancestral=true 时不同种子得到不同潜变量', async () => {
+    const input = baseInput()
+    const first = await denoise({
+      ...input,
+      guidance: 1,
+      ancestral: true,
+      predict: constPredictor(0.1),
+    })
+    const second = await denoise({
+      ...input,
+      guidance: 1,
+      ancestral: true,
+      rng: mulberry32(8),
+      predict: constPredictor(0.1),
+    })
+
+    expect(Array.from(first)).not.toEqual(Array.from(second))
+  })
+
+  it('默认非祖先采样时更新完全确定，与种子无关', async () => {
     const input = baseInput()
     const first = await denoise({ ...input, guidance: 1, predict: constPredictor(0.1) })
     const second = await denoise({
@@ -72,7 +91,20 @@ describe('denoise', () => {
       predict: constPredictor(0.1),
     })
 
-    expect(Array.from(first)).not.toEqual(Array.from(second))
+    expect(Array.from(first)).toEqual(Array.from(second))
+  })
+
+  it('EulerDiscrete 下喂给主干网络的输入按 sigma 缩放', async () => {
+    const predict = constPredictor(0)
+    const initialLatent = new Float32Array(LATENT_SIZE).fill(1)
+
+    await denoise({ ...baseInput(), initialLatent, guidance: 1, predict })
+
+    const sigma = schedule.sigmas[0]
+    expect(predict.mock.calls[0][0].sample[0]).toBeCloseTo(
+      1 / Math.sqrt(sigma * sigma + 1),
+      6,
+    )
   })
 
   it('预测张量长度不一致时报 GENERATION_FAILED', async () => {

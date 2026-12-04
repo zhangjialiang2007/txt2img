@@ -1,9 +1,13 @@
 /**
- * Euler Ancestral 采样调度器。
- * 公式与 timestep 选取对齐 diffusers 的 EulerAncestralDiscreteScheduler 默认配置
- * （scaled_linear beta、1000 训练步、leading 间距）。
+ * Euler 采样调度器与单步更新。
+ * 时间步、sigma 与缩放语义对齐 diffusers 的 EulerDiscreteScheduler：
+ * scaled_linear beta、1000 训练步、trailing 间距、init_noise_sigma 与 scale_model_input。
+ * SD 2.x / SD-Turbo 自带配置为 trailing + steps_offset=1（offset 只作用于 leading）。
  */
 import { type Rng, randnArray } from './tensor'
+
+/** 时间步间距策略，语义同 diffusers 的 timestep_spacing */
+export type TimestepSpacing = 'leading' | 'trailing'
 
 /** 调度参数 */
 export interface ScheduleOptions {
@@ -13,6 +17,10 @@ export interface ScheduleOptions {
   trainTimesteps?: number
   betaStart?: number
   betaEnd?: number
+  /** 时间步间距，默认 trailing（SD 2.x / SD-Turbo） */
+  timestepSpacing?: TimestepSpacing
+  /** leading 间距下的训练步偏移，默认 1 */
+  stepsOffset?: number
 }
 
 /** 一次生成的噪声调度表 */
@@ -21,6 +29,8 @@ export interface Schedule {
   timesteps: number[]
   /** 与 timesteps 一一对应，末尾追加 0 作为终止 sigma */
   sigmas: Float32Array
+  /** 初始潜变量应乘的系数（diffusers 的 init_noise_sigma） */
+  initNoiseSigma: number
 }
 
 /**
@@ -36,6 +46,8 @@ export function buildSchedule(options: ScheduleOptions): Schedule {
   const trainTimesteps = options.trainTimesteps ?? 1000
   const betaStart = options.betaStart ?? 0.00085
   const betaEnd = options.betaEnd ?? 0.012
+  const spacing = options.timestepSpacing ?? 'trailing'
+  const offset = options.stepsOffset ?? 1
 
   // beta_t = (sqrt(betaStart) + t/(T-1) * (sqrt(betaEnd) - sqrt(betaStart)))^2
   const sqrtStart = Math.sqrt(betaStart)
@@ -50,14 +62,24 @@ export function buildSchedule(options: ScheduleOptions): Schedule {
     alphasCumprod[t] = cumulative
   }
 
-  // timesteps = round(linspace(0, T-1, steps+1)) 先反转为递减，再去掉末尾（对应 diffusers 的 [::-1][:-1]）
-  const raw: number[] = []
-  for (let i = 0; i <= steps; i++) {
-    raw.push(Math.round((i * (trainTimesteps - 1)) / steps))
+  // 与 diffusers set_timesteps 一致：
+  // trailing → round(arange(T, 0, -T/N)) - 1；leading → round(arange(N) * floor(T/N)) + offset，再反转
+  const timesteps: number[] = []
+  if (spacing === 'trailing') {
+    const stepRatio = trainTimesteps / steps
+    for (let i = 0; i < steps; i++) {
+      timesteps.push(Math.round(trainTimesteps - i * stepRatio) - 1)
+    }
+  } else {
+    const stepRatio = Math.floor(trainTimesteps / steps)
+    for (let i = 0; i < steps; i++) {
+      timesteps.push(Math.round(i * stepRatio) + offset)
+    }
+    timesteps.reverse()
   }
-  raw.reverse()
-  raw.pop()
-  const timesteps = raw
+  for (let i = 0; i < timesteps.length; i++) {
+    timesteps[i] = Math.min(Math.max(timesteps[i], 0), trainTimesteps - 1)
+  }
 
   const sigmas = new Float32Array(steps + 1)
   for (let i = 0; i < steps; i++) {
@@ -66,7 +88,23 @@ export function buildSchedule(options: ScheduleOptions): Schedule {
   }
   sigmas[steps] = 0
 
-  return { timesteps, sigmas }
+  // init_noise_sigma：trailing/linspace 取最大 sigma，leading 需补偿 scale_model_input 的放大
+  const maxSigma = sigmas[0]
+  const initNoiseSigma =
+    spacing === 'trailing' ? maxSigma : Math.sqrt(maxSigma * maxSigma + 1)
+
+  return { timesteps, sigmas, initNoiseSigma }
+}
+
+/**
+ * EulerDiscrete 的 scale_model_input：UNet 输入为 x / sqrt(sigma² + 1)。
+ * 若不缩放，输入幅度会随步数变化几个数量级，出图基本不可用。
+ */
+export function scaleModelInput(x: Float32Array, sigma: number): Float32Array {
+  const factor = 1 / Math.sqrt(sigma * sigma + 1)
+  const out = new Float32Array(x.length)
+  for (let i = 0; i < x.length; i++) out[i] = x[i] * factor
+  return out
 }
 
 /**
@@ -89,22 +127,23 @@ export function applyCfg(
 }
 
 /**
- * 单步欧拉祖先更新：x ← x + eps * (sigmaDown - sigmaFrom) + noise * sigmaUp。
- * sigmaTo 为 0 时不再注入噪声（保证最后一步输出确定）。
+ * 单步欧拉更新：x ← x + eps * (sigmaDown - sigmaFrom) + noise * sigmaUp。
+ * ancestral 为 false 时退化为 Euler（不注入噪声），sigmaTo 为 0 时同样不再注入噪声。
  */
-export function eulerAncestralStep(
+export function eulerStep(
   x: Float32Array,
   eps: Float32Array,
   sigmaFrom: number,
   sigmaTo: number,
   rng: Rng,
+  ancestral = false,
 ): Float32Array {
   if (x.length !== eps.length) {
     throw new RangeError('欧拉更新时 sample 与预测张量长度不一致')
   }
 
   const sigmaUp =
-    sigmaTo > 0 && sigmaFrom > 0
+    ancestral && sigmaTo > 0 && sigmaFrom > 0
       ? Math.sqrt((sigmaTo * sigmaTo * (sigmaFrom * sigmaFrom - sigmaTo * sigmaTo)) / (sigmaFrom * sigmaFrom))
       : 0
   const sigmaDown = Math.sqrt(Math.max(sigmaTo * sigmaTo - sigmaUp * sigmaUp, 0))

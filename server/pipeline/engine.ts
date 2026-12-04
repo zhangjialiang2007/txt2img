@@ -105,11 +105,23 @@ export function createEngine(options: EngineOptions): GenerationPipeline {
       const uncond = await runtime.textEncoder.encode(pre.negativePrompt)
       stages.encode = Date.now() - mark
 
-      const schedule = buildSchedule({ steps: params.steps })
+      const sampler = runtime.sampler ?? {
+        timestepSpacing: 'trailing' as const,
+        stepsOffset: 1,
+        ancestral: false,
+      }
+      const schedule = buildSchedule({
+        steps: params.steps,
+        timestepSpacing: sampler.timestepSpacing,
+        stepsOffset: sampler.stepsOffset,
+      })
       const initialLatent = randnArray(
         latentChannels * latentHeight * latentWidth,
         mulberry32(seed),
       )
+      // diffusers 的 init_noise_sigma：初始潜变量需按最大 sigma 缩放，否则噪声幅度与模型预期不符
+      const initSigma = schedule.initNoiseSigma
+      for (let i = 0; i < initialLatent.length; i++) initialLatent[i] *= initSigma
 
       mark = Date.now()
       const latent = await denoise({
@@ -121,6 +133,7 @@ export function createEngine(options: EngineOptions): GenerationPipeline {
         cond: cond.data,
         uncond: uncond.data,
         guidance: params.guidance,
+        ancestral: sampler.ancestral,
         rng: mulberry32(seed ^ 0x9e3779b9),
         predict: runtime.predictor,
         onStep: (step, total) =>

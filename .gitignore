@@ -17,6 +17,11 @@ coverage
 outputs/
 models/
 
+# 模型导出环境与中间产物
+.venv-export/
+models_raw/
+sd-turbo-onnx/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

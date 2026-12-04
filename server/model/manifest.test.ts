@@ -30,7 +30,37 @@ describe('parseManifest', () => {
     expect(manifest.textEncoder).toMatchObject({ inputIds: 'input_ids', hiddenSize: 1024, maxLength: 77 })
     expect(manifest.unet.encoderHiddenStates).toBe('encoder_hidden_states')
     expect(manifest.latent).toEqual({ channels: 4, scale: 0.18215, downsample: 8 })
+    expect(manifest.sampler).toEqual({
+      timestepSpacing: 'trailing',
+      stepsOffset: 1,
+      ancestral: false,
+    })
     expect(manifest.defaults).toEqual({ width: 512, height: 512, steps: 4, guidance: 1 })
+  })
+
+  it('省略 sampler 时按 SD-Turbo 默认值补齐', async () => {
+    const raw = await readExample()
+    delete raw.sampler
+
+    expect(parseManifest(raw).sampler).toEqual({
+      timestepSpacing: 'trailing',
+      stepsOffset: 1,
+      ancestral: false,
+    })
+  })
+
+  it('sampler.timestepSpacing 只接受 leading/trailing', async () => {
+    const raw = await readExample()
+    ;(raw.sampler as Record<string, unknown>).timestepSpacing = 'linspace'
+
+    expect(() => parseManifest(raw)).toThrowError(/sampler\.timestepSpacing 应为 leading 或 trailing/)
+  })
+
+  it('sampler.stepsOffset 必须是非负整数', async () => {
+    const raw = await readExample()
+    ;(raw.sampler as Record<string, unknown>).stepsOffset = 1.5
+
+    expect(() => parseManifest(raw)).toThrowError(/sampler\.stepsOffset 应为非负整数/)
   })
 
   it('省略 attentionMask 时按未声明处理', async () => {

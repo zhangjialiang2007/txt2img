@@ -8,7 +8,7 @@ import { TextEncoder } from '../pipeline/textEncoder'
 import type { ClipTokenizer } from '../pipeline/tokenizer'
 import { VaeDecoder } from '../pipeline/vae'
 import type { ModelRuntime } from './loader'
-import type { ModelDefaults, LatentSpec } from './manifest'
+import type { ModelDefaults, LatentSpec, SamplerSpec } from './manifest'
 
 /** 管线运行所需的全部能力 */
 export interface RuntimeBindings {
@@ -18,6 +18,7 @@ export interface RuntimeBindings {
   predictor: EpsPredictor
   decoder: VaeDecoder
   latent: LatentSpec
+  sampler: SamplerSpec
   defaults: ModelDefaults
 }
 
@@ -36,7 +37,10 @@ export function bindRuntime(runtime: ModelRuntime): RuntimeBindings {
         request.height,
         request.width,
       ]),
-      [spec.timestep]: new ort.Tensor('int64', BigInt64Array.from([BigInt(request.timestep)]), [1]),
+      [spec.timestep]:
+        spec.timestepType === 'int64'
+          ? new ort.Tensor('int64', BigInt64Array.from([BigInt(request.timestep)]), [])
+          : new ort.Tensor('float32', Float32Array.from([request.timestep]), []),
       [spec.encoderHiddenStates]: new ort.Tensor(
         'float32',
         request.encoderHiddenStates,
@@ -69,6 +73,7 @@ export function bindRuntime(runtime: ModelRuntime): RuntimeBindings {
     predictor,
     decoder: new VaeDecoder({ session: runtime.vae, spec: manifest.vae, ort }),
     latent: manifest.latent,
+    sampler: manifest.sampler,
     defaults: manifest.defaults,
   }
 }

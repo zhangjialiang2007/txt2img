@@ -10,7 +10,6 @@
   },
   "textEncoder": {
     "inputIds": "input_ids",
-    "attentionMask": "attention_mask",
     "output": "last_hidden_state",
     "hiddenSize": 1024,
     "maxLength": 77
@@ -18,6 +17,7 @@
   "unet": {
     "sample": "sample",
     "timestep": "timestep",
+    "timestepType": "float32",
     "encoderHiddenStates": "encoder_hidden_states",
     "output": "out_sample"
   },
@@ -29,6 +29,11 @@
     "channels": 4,
     "scale": 0.18215,
     "downsample": 8
+  },
+  "sampler": {
+    "timestepSpacing": "trailing",
+    "stepsOffset": 1,
+    "ancestral": false
   },
   "defaults": {
     "width": 512,

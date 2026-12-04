@@ -1,9 +1,9 @@
 /**
- * 去噪主循环：按调度表逐步调用主干网络预测噪声，并做 CFG 与欧拉祖先更新。
+ * 去噪主循环：按调度表逐步调用主干网络预测噪声，并做 CFG 与欧拉更新。
  * 主干网络通过 `predict` 注入，单测可用假实现统计调用次数。
  */
 import { AppError } from '../errors'
-import { type Schedule, applyCfg, eulerAncestralStep } from './scheduler'
+import { type Schedule, applyCfg, eulerStep, scaleModelInput } from './scheduler'
 import type { Rng } from './tensor'
 
 /** 单次主干网络前向请求（batch 固定为 1） */
@@ -33,6 +33,8 @@ export interface DenoiseInput {
   uncond: Float32Array
   /** 引导强度，>1 时每步执行两次前向 */
   guidance: number
+  /** 是否使用祖先采样，默认 false（SD-Turbo 用纯 Euler） */
+  ancestral?: boolean
   rng: Rng
   predict: EpsPredictor
   onStep?: (step: number, total: number, elapsedMs: number) => void
@@ -47,8 +49,11 @@ export async function denoise(input: DenoiseInput): Promise<Float32Array> {
 
   for (let i = 0; i < total; i++) {
     const timestep = schedule.timesteps[i]
+    const sigma = schedule.sigmas[i]
+    // EulerDiscrete 的 scale_model_input 会按 sigma 缩放输入；祖先变体为恒等映射
+    const modelInput = input.ancestral === true ? latent : scaleModelInput(latent, sigma)
     const base = {
-      sample: latent,
+      sample: modelInput,
       channels: input.channels,
       height: input.height,
       width: input.width,
@@ -72,7 +77,14 @@ export async function denoise(input: DenoiseInput): Promise<Float32Array> {
       )
     }
 
-    latent = eulerAncestralStep(latent, eps, schedule.sigmas[i], schedule.sigmas[i + 1], input.rng)
+    latent = eulerStep(
+      latent,
+      eps,
+      sigma,
+      schedule.sigmas[i + 1],
+      input.rng,
+      input.ancestral === true,
+    )
     input.onStep?.(i + 1, total, Date.now() - startedAt)
   }
 

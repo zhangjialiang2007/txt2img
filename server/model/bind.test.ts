@@ -19,11 +19,13 @@ const manifest: ModelManifest = {
   unet: {
     sample: 'sample',
     timestep: 'timestep',
+    timestepType: 'float32',
     encoderHiddenStates: 'encoder_hidden_states',
     output: 'out_sample',
   },
   vae: { latent: 'latent_sample', output: 'sample' },
   latent: { channels: 4, scale: 0.18215, downsample: 8 },
+  sampler: { timestepSpacing: 'trailing', stepsOffset: 1, ancestral: false },
   defaults: { width: 256, height: 256, steps: 1, guidance: 1 },
 }
 
@@ -101,12 +103,26 @@ describe('bindRuntime', () => {
 
     expect(created.map((tensor) => tensor.dims)).toEqual([
       [1, 4, 1, 1],
-      [1],
+      [],
       [1, 4, 2],
     ])
-    expect(created[1].type).toBe('int64')
-    expect((created[1].data as BigInt64Array)[0]).toBe(999n)
+    expect(created[1].type).toBe('float32')
+    expect((created[1].data as Float32Array)[0]).toBe(999)
     expect(Array.from(eps)).toEqual([1, 2, 3, 4])
+  })
+
+  it('timestepType 为 int64 时按整数标量喂入', async () => {
+    const { runtime, created } = makeRuntime({
+      out_sample: { data: new Float32Array(4), dims: [1, 4, 1, 1] },
+    })
+    runtime.manifest.unet.timestepType = 'int64'
+    const bindings = bindRuntime(runtime)
+
+    await bindings.predictor(request)
+
+    expect(created[1].type).toBe('int64')
+    expect(created[1].dims).toEqual([])
+    expect((created[1].data as BigInt64Array)[0]).toBe(999n)
   })
 
   it('缺少输出张量时报 GENERATION_FAILED', async () => {

@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ModelDefaults } from '../../src/shared/types'
 import { AppError } from '../errors'
+import type { TimestepSpacing } from '../pipeline/scheduler'
 
 /** 清单声明的文件（相对模型目录） */
 export interface ModelFiles {
@@ -26,10 +27,15 @@ export interface TextEncoderSpec {
   maxLength: number
 }
 
+/** timestep 输入的张量类型 */
+export type TimestepTensorType = 'float32' | 'int64'
+
 /** UNet 张量契约 */
 export interface UnetSpec {
   sample: string
   timestep: string
+  /** timestep 输入的 dtype：optimum 导出的 SD 为 float32 标量，部分导出为 int64 */
+  timestepType: TimestepTensorType
   encoderHiddenStates: string
   output: string
 }
@@ -47,6 +53,16 @@ export interface LatentSpec {
   downsample: number
 }
 
+/** 采样器参数，缺省值与 SD 2.x / SD-Turbo 一致 */
+export interface SamplerSpec {
+  /** 时间步间距 */
+  timestepSpacing: TimestepSpacing
+  /** 训练步偏移 */
+  stepsOffset: number
+  /** 是否注入祖先噪声 */
+  ancestral: boolean
+}
+
 export type { ModelDefaults } from '../../src/shared/types'
 
 /** 完整清单 */
@@ -58,6 +74,7 @@ export interface ModelManifest {
   unet: UnetSpec
   vae: VaeSpec
   latent: LatentSpec
+  sampler: SamplerSpec
   defaults: ModelDefaults
 }
 
@@ -101,6 +118,58 @@ function asPositiveNumber(source: Record<string, unknown>, key: string, path: st
   return value
 }
 
+function asOptionalBoolean(
+  source: Record<string, unknown>,
+  key: string,
+  path: string,
+  fallback: boolean,
+): boolean {
+  const value = source[key]
+  if (value === undefined) return fallback
+  if (typeof value !== 'boolean') throw invalid(`${path}.${key}`, '应为布尔值')
+  return value
+}
+
+function asOptionalInteger(
+  source: Record<string, unknown>,
+  key: string,
+  path: string,
+  fallback: number,
+): number {
+  const value = source[key]
+  if (value === undefined) return fallback
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw invalid(`${path}.${key}`, '应为非负整数')
+  }
+  return value
+}
+
+function asTimestepType(
+  source: Record<string, unknown>,
+  key: string,
+  path: string,
+): TimestepTensorType {
+  const value = source[key]
+  if (value === undefined) return 'float32'
+  if (value !== 'float32' && value !== 'int64') {
+    throw invalid(`${path}.${key}`, '应为 float32 或 int64')
+  }
+  return value
+}
+
+function asTimestepSpacing(
+  source: Record<string, unknown>,
+  key: string,
+  path: string,
+): TimestepSpacing {
+  const value = source[key]
+  if (value === undefined) return 'trailing'
+  if (value !== 'leading' && value !== 'trailing') {
+    throw invalid(`${path}.${key}`, '应为 leading 或 trailing')
+  }
+  return value
+}
+
 /** 解析并校验清单，字段缺失或类型错误时抛 MODEL_MANIFEST_INVALID */
 export function parseManifest(raw: unknown): ModelManifest {
   const root = asObject(raw, 'root')
@@ -109,6 +178,7 @@ export function parseManifest(raw: unknown): ModelManifest {
   const unet = asObject(root.unet, 'unet')
   const vae = asObject(root.vae, 'vae')
   const latent = asObject(root.latent, 'latent')
+  const sampler = root.sampler === undefined ? {} : asObject(root.sampler, 'sampler')
   const defaults = asObject(root.defaults, 'defaults')
 
   return {
@@ -131,6 +201,7 @@ export function parseManifest(raw: unknown): ModelManifest {
     unet: {
       sample: asString(unet, 'sample', 'unet'),
       timestep: asString(unet, 'timestep', 'unet'),
+      timestepType: asTimestepType(unet, 'timestepType', 'unet'),
       encoderHiddenStates: asString(unet, 'encoderHiddenStates', 'unet'),
       output: asString(unet, 'output', 'unet'),
     },
@@ -142,6 +213,11 @@ export function parseManifest(raw: unknown): ModelManifest {
       channels: asPositiveNumber(latent, 'channels', 'latent'),
       scale: asPositiveNumber(latent, 'scale', 'latent'),
       downsample: asPositiveNumber(latent, 'downsample', 'latent'),
+    },
+    sampler: {
+      timestepSpacing: asTimestepSpacing(sampler, 'timestepSpacing', 'sampler'),
+      stepsOffset: asOptionalInteger(sampler, 'stepsOffset', 'sampler', 1),
+      ancestral: asOptionalBoolean(sampler, 'ancestral', 'sampler', false),
     },
     defaults: {
       width: asPositiveNumber(defaults, 'width', 'defaults'),
